@@ -1,0 +1,16 @@
+# 运行时生成的数据（配置、日志、备份、游戏列表）
+data/
+
+# 编译与图标中间产物
+tools/MakeIcon.exe
+tools/_icon.png
+tools/_icon-sizes.png
+
+# 开发参考截图
+assets/_ref/
+
+# 开发辅助脚本（可选，不影响构建）
+_cut.ps1
+_mem.ps1
+_mem2.ps1
+_ui.ps1
