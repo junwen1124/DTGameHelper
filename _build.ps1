@@ -27,7 +27,7 @@ if ($LASTEXITCODE -ne 0) { "ICON GENERATE FAILED ($LASTEXITCODE)"; exit 1 }
     "/resource:$ico,app.ico" `
     "/out:$exe" `
     /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll `
-    "$root\src\GPXBG.cs" "$root\src\Gui.cs" "$root\src\Logo.cs" "$root\src\Splash.cs" "$root\src\Tweaks.cs" "$root\src\GpuMask.cs" "$root\src\NvDrs.cs" "$root\src\RiskForm.cs"
+    "$root\src\GPXBG.cs" "$root\src\Gui.cs" "$root\src\ReportForm.cs" "$root\src\Logo.cs" "$root\src\Splash.cs" "$root\src\Tweaks.cs" "$root\src\GpuMask.cs" "$root\src\NvDrs.cs" "$root\src\RiskForm.cs"
 
 if ($LASTEXITCODE -ne 0) { "BUILD FAILED ($LASTEXITCODE)"; exit 1 }
 "BUILD OK"

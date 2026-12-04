@@ -34,7 +34,7 @@ echo [2/2] Compiling DTGameHelper.exe ...
   /resource:src\app.ico,app.ico ^
   /out:DTGameHelper.exe ^
   /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll ^
-  src\GPXBG.cs src\Gui.cs src\Tweaks.cs src\GpuMask.cs src\NvDrs.cs src\RiskForm.cs src\Splash.cs src\Logo.cs
+  src\GPXBG.cs src\Gui.cs src\ReportForm.cs src\Tweaks.cs src\GpuMask.cs src\NvDrs.cs src\RiskForm.cs src\Splash.cs src\Logo.cs
 
 if errorlevel 1 (
   echo [ERROR] build failed.

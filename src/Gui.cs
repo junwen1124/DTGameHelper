@@ -32,7 +32,7 @@ namespace GpxBg
         };
         static readonly string[] OptDescs = {
             "游戏进程提到 AboveNormal，优先拿到 CPU 时间",
-            "退出浏览器 / 网盘 / 聊天等抢资源的程序，还原时会重新打开",
+            "只清理长时间没用的无效后台（无窗口、吃内存）；常用软件不碰",
             "回收其他进程的闲置物理内存，腾给游戏（无需还原）",
             "关掉动态壁纸，省下 GPU 与显存；还原时自动重开",
             "停止 XblAuthManager；会影响 Xbox/Game Pass 登录，还原时自动恢复",
@@ -57,7 +57,8 @@ namespace GpxBg
         readonly Rectangle[] _rCards = new Rectangle[5];
         Rectangle _rChart;
         readonly Rectangle[] _rOpts = new Rectangle[OptKeys.Length];
-        Rectangle _rTrim, _rExtreme, _rAddGame;
+        Rectangle _rTrim, _rExtreme, _rAddGame, _rScan;
+        int _gameScroll;   // 游戏库列表滚动偏移
         readonly Rectangle[] _rGameRow = new Rectangle[8];
         readonly Rectangle[,] _rGameBtn = new Rectangle[8, 3];
         readonly Rectangle[] _rSetRow = new Rectangle[8];
@@ -140,14 +141,14 @@ namespace GpxBg
             _app = app;
             using (var g = CreateGraphics()) _s = g.DpiX / 96f;
 
-            _fTitle = new Font("Microsoft YaHei UI", 12.5f, FontStyle.Bold);
-            _fSub = new Font("Microsoft YaHei UI", 8f);
-            _fCardTitle = new Font("Microsoft YaHei UI", 9f);
+            _fTitle = new Font("Microsoft YaHei", 12.5f, FontStyle.Bold);
+            _fSub = new Font("Microsoft YaHei", 8f);
+            _fCardTitle = new Font("Microsoft YaHei", 9f, FontStyle.Bold);
             _fVal = new Font("Segoe UI", 18.5f, FontStyle.Bold);
-            _fSmall = new Font("Microsoft YaHei UI", 8f);
-            _fBody = new Font("Microsoft YaHei UI", 9.5f);
-            _fBtn = new Font("Microsoft YaHei UI", 9.5f);
-            _fRow = new Font("Microsoft YaHei UI", 10f);
+            _fSmall = new Font("Microsoft YaHei", 8f);
+            _fBody = new Font("Microsoft YaHei", 9.5f);
+            _fBtn = new Font("Microsoft YaHei", 9.5f, FontStyle.Bold);
+            _fRow = new Font("Microsoft YaHei", 10f);
             _fStat = new Font("Segoe UI", 15f, FontStyle.Bold);
 
             FormBorderStyle = FormBorderStyle.None;
@@ -296,6 +297,7 @@ namespace GpxBg
 
             // 游戏库
             _rAddGame = new Rectangle(W - S(24) - S(104), S(114), S(104), S(32));
+            _rScan = new Rectangle(_rAddGame.X - S(8) - S(104), S(114), S(104), S(32));
             for (int i = 0; i < 8; i++)
             {
                 _rGameRow[i] = new Rectangle(S(24), S(150) + i * S(44), W - S(48), S(40));
@@ -360,17 +362,14 @@ namespace GpxBg
             Pdh.Collect();
             _cpu = Pdh.Cpu();
             _gpu = Pdh.Gpu();
-            int total, avail;
-            Native.Mem(out total, out avail);
+            int total;
+            Native.MemExact(out total, out _ramUsedMB);
             _ramTotalMB = total;
-            if (total > 0)
-            {
-                _ramUsedMB = total - avail;
-                _ramPct = _ramUsedMB * 100.0 / total;
-            }
+            if (total > 0) _ramPct = _ramUsedMB * 100.0 / total;
             Pdh.Disk(out _diskR, out _diskW);
             Pdh.Net(out _netRx, out _netTx);
-            _vram = Pdh.VramMB();
+            long _vu, _vt;
+            _vram = Dxgi.VramInfo(out _vu, out _vt) ? _vu : 0;
 
             _hCpu[_hIdx % 60] = (float)_cpu;
             _hGpu[_hIdx % 60] = (float)_gpu;
@@ -398,9 +397,10 @@ namespace GpxBg
             }
             catch { }
 
-            int n = Math.Min(_app.Games.Count, 8);
+            int start = GameStart();
+            int n = Math.Min(_app.Games.Count - start, 8);
             for (int i = 0; i < n; i++)
-                _running[i] = names.Contains(Path.GetFileNameWithoutExtension(_app.Games[i].exe));
+                _running[i] = names.Contains(Path.GetFileNameWithoutExtension(_app.Games[start + i].exe));
         }
 
         public void SyncStatus()
@@ -431,7 +431,7 @@ namespace GpxBg
         {
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;   // ClearType 亚像素 + 网格拟合：细笔画（Regular 正文）不发虚，边缘锐利
             g.Clear(Bg);
 
             DrawHeader(g);
@@ -895,22 +895,33 @@ namespace GpxBg
 
         /* ---------- 游戏库 ---------- */
 
+        /// <summary>游戏库滚动偏移，越界时自动收敛到合法范围。</summary>
+        int GameStart()
+        {
+            int max = Math.Max(0, _app.Games.Count - 8);
+            if (_gameScroll < 0) _gameScroll = 0;
+            if (_gameScroll > max) _gameScroll = max;
+            return _gameScroll;
+        }
+
         void DrawGames(Graphics g)
         {
             Txt(g, "游戏库", _fBody, Fg, S(24), S(112));
             Txt(g, "共 " + _app.Games.Count + " 个，启动时自动优化", _fSmall, Dim, S(24), S(134));
+            Btn(g, _rScan, "扫描游戏", false);
             Btn(g, _rAddGame, "添加游戏", false);
 
             if (_app.Games.Count == 0)
             {
-                Txt(g, "还没有游戏。点右上角「添加游戏」选择 exe，助手会在它启动时自动优化。", _fSmall, Dim, S(24), S(164));
+                Txt(g, "还没有游戏。点右上角「扫描游戏」自动查找本机游戏，或「添加游戏」手动选择。", _fSmall, Dim, S(24), S(164));
                 return;
             }
 
-            int rows = Math.Min(_app.Games.Count, 8);
+            int start = GameStart();
+            int rows = Math.Min(_app.Games.Count - start, 8);
             for (int i = 0; i < rows; i++)
             {
-                var game = _app.Games[i];
+                var game = _app.Games[start + i];
                 Rectangle r = _rGameRow[i];
                 bool hot = r.Contains(PointToClient(Cursor.Position));
                 FillRound(g, r, S(9), hot ? Color.FromArgb(22, 30, 43) : Card);
@@ -932,8 +943,27 @@ namespace GpxBg
             if (_app.Games.Count > 8)
             {
                 int y = _rGameRow[7].Bottom + S(8);
-                Txt(g, "还有 " + (_app.Games.Count - 8) + " 个未显示（可移除前面的或直接改 games.json）", _fSmall, Dim, S(24), y);
+                Txt(g, "显示 " + (start + 1) + "-" + (start + rows) + " / " + _app.Games.Count + " 个 · 滚轮上下浏览",
+                    _fSmall, Dim, S(24), y);
+                // 右侧滚动条
+                DrawGameScrollbar(g);
             }
+        }
+
+        void DrawGameScrollbar(Graphics g)
+        {
+            int total = _app.Games.Count;
+            if (total <= 8) return;
+            int start = GameStart();
+            Rectangle track = new Rectangle(ClientSize.Width - S(12), S(150), S(5), 8 * S(44) - S(4));
+            using (var b = new SolidBrush(Line)) FillRound(g, track, S(3), Line);
+
+            float ratio = 8f / total;
+            int thumbH = Math.Max(S(24), (int)(track.Height * ratio));
+            int maxY = track.Height - thumbH;
+            int thumbY = track.Y + (int)(maxY * (start / (float)(total - 8)));
+            Rectangle thumb = new Rectangle(track.X, thumbY, track.Width, thumbH);
+            using (var b = new SolidBrush(Accent)) FillRound(g, thumb, S(3), Accent);
         }
 
         /* ---------- 设置 ---------- */
@@ -1580,8 +1610,10 @@ namespace GpxBg
             }
             else if (_page == 2)
             {
+                if (_rScan.Contains(p)) return _rScan;
                 if (_rAddGame.Contains(p)) return _rAddGame;
-                int rows = Math.Min(_app.Games.Count, 8);
+                int start = GameStart();
+                int rows = Math.Min(_app.Games.Count - start, 8);
                 for (int i = 0; i < rows; i++)
                     for (int k = 0; k < 3; k++)
                         if (_rGameBtn[i, k].Contains(p)) return _rGameBtn[i, k];
@@ -1683,13 +1715,15 @@ namespace GpxBg
             }
             else if (_page == 2)
             {
+                if (r == _rScan) { DoScanGames(); return; }
                 if (r == _rAddGame) { AddGameDialog(); return; }
-                int rows = Math.Min(_app.Games.Count, 8);
+                int start = GameStart();
+                int rows = Math.Min(_app.Games.Count - start, 8);
                 for (int i = 0; i < rows; i++)
                     for (int k = 0; k < 3; k++)
                     {
                         if (r != _rGameBtn[i, k]) continue;
-                        var game = _app.Games[i];
+                        var game = _app.Games[start + i];
                         if (k == 0)
                         {
                             if (!_app.LaunchGame(game)) Hint("启动失败：列表里没有该程序的完整路径");
@@ -1848,7 +1882,24 @@ namespace GpxBg
                     Invalidate();
                 }
             }
+            else if (_page == 2)
+            {
+                if (_app.Games.Count > 8)
+                {
+                    _gameScroll += e.Delta > 0 ? -1 : 1;
+                    int max = _app.Games.Count - 8;
+                    if (_gameScroll < 0) _gameScroll = 0;
+                    if (_gameScroll > max) _gameScroll = max;
+                    Invalidate();
+                }
+            }
             base.OnMouseWheel(e);
+        }
+
+        void DoScanGames()
+        {
+            int n = _app.ScanGames();
+            Hint(n > 0 ? "扫描完成，新增 " + n + " 个游戏" : "没有找到新游戏，可用「添加游戏」手动补充");
         }
 
         void AddGameDialog()

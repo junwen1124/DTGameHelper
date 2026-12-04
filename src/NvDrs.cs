@@ -569,5 +569,69 @@ namespace GpxBg
             }
             return "0x" + v.ToString("X8");
         }
+
+        /* ================= GPU 监测（只读，不碰驱动设置） ================= */
+
+        /// <summary>用 NVAPI 读 GPU 温度，报告窗体用。拿不到返回 -1。</summary>
+        public static class Mon
+        {
+            const uint FnEnumPhys = 0xE5AC921F;   // NvAPI_EnumPhysicalGPUs
+            const uint FnThermal  = 0xE3640A56;   // NvAPI_GPU_GetThermalSettings
+
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            delegate int FnEnumGpus(IntPtr[] handles, out uint count);
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            delegate int FnThermalGet(IntPtr gpu, uint target, ref ThermalInfo info);
+
+            // NV_GPU_THERMAL_SETTINGS_V1：version + sensorCount + 3 组 sensor，共 68 字节。
+            // 每个 sensor 的字段顺序是：controller / defaultMinTemp / defaultMaxTemp / currentTemp / target。
+            // 旧代码把第 4 个字段（currentTemp）误当成第 3 个，读到的其实是 defaultMaxTemp（一个固定阈值）。
+            [StructLayout(LayoutKind.Sequential)]
+            struct ThermalInfo
+            {
+                public uint version;
+                public uint sensorCount;
+                public uint s0controller, s0min, s0max, s0current, s0target;
+                public uint s1controller, s1min, s1max, s1current, s1target;
+                public uint s2controller, s2min, s2max, s2current, s2target;
+            }
+            const uint ThermalVer = 68u | (1u << 16);   // 0x10044
+
+            static FnEnumGpus _enum;
+            static FnThermalGet _thermal;
+            static bool _tried;
+            static uint _gpuCount;
+            readonly static IntPtr[] _handles = new IntPtr[64];
+
+            /// <summary>GPU 当前温度（摄氏度），多卡取最高。NVAPI 不可用或读不到返回 -1。</summary>
+            public static int Temperature()
+            {
+                if (!_tried) Setup();
+                if (_thermal == null || _gpuCount == 0) return -1;
+
+                int max = -1;
+                for (uint i = 0; i < _gpuCount; i++)
+                {
+                    var t = new ThermalInfo();
+                    t.version = ThermalVer;
+                    if (_thermal(_handles[i], 1 /*NVAPI_THERMAL_TARGET_GPU*/, ref t) != 0) continue;
+                    if (t.sensorCount == 0) continue;
+                    int c = (int)t.s0current;   // currentTemp，实时温度
+                    if (c > 0 && c < 125 && c > max) max = c;
+                }
+                return max;
+            }
+
+            static void Setup()
+            {
+                _tried = true;
+                _enum = Q<FnEnumGpus>(FnEnumPhys);
+                _thermal = Q<FnThermalGet>(FnThermal);
+                if (_enum == null || _thermal == null) return;
+                uint n;
+                if (_enum(_handles, out n) != 0 || n == 0) return;
+                _gpuCount = n > 64u ? 64u : n;
+            }
+        }
     }
 }
